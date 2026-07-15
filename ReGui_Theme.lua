@@ -165,6 +165,95 @@ function Theme:GetIcon(name, fallback)
     return self.Icons[name] or fallback or ""
 end
 
+function Theme:GetPaletteNames()
+    local names = {}
+    for name in pairs(self.Palettes) do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    return names
+end
+
+function Theme:RegisterPalette(name, palette)
+    if type(name) ~= "string" or name == "" or type(palette) ~= "table" then
+        return false
+    end
+    self.Palettes[name] = deepCopy(palette)
+    self:Notify("PaletteRegistered", name, palette)
+    return true
+end
+
+function Theme:ClonePalette(name, newName)
+    local palette = self.Palettes[name]
+    if not palette or type(newName) ~= "string" or newName == "" then
+        return false
+    end
+    self.Palettes[newName] = deepCopy(palette)
+    self:Notify("PaletteCloned", newName, palette)
+    return true
+end
+
+function Theme:ColorToTable(value)
+    if typeof(value) ~= "Color3" then
+        return { 255, 255, 255 }
+    end
+    return {
+        math.floor(value.R * 255 + 0.5),
+        math.floor(value.G * 255 + 0.5),
+        math.floor(value.B * 255 + 0.5),
+    }
+end
+
+function Theme:TableToColor(value)
+    if type(value) ~= "table" then
+        return Color3.new(1, 1, 1)
+    end
+    return Color3.fromRGB(value[1] or 255, value[2] or 255, value[3] or 255)
+end
+
+function Theme:Blend(a, b, alpha)
+    alpha = math.clamp(tonumber(alpha) or 0, 0, 1)
+    return Color3.new(
+        a.R + (b.R - a.R) * alpha,
+        a.G + (b.G - a.G) * alpha,
+        a.B + (b.B - a.B) * alpha
+    )
+end
+
+function Theme:Lighten(color, amount)
+    return self:Blend(color, Color3.new(1, 1, 1), amount or 0.15)
+end
+
+function Theme:Darken(color, amount)
+    return self:Blend(color, Color3.new(0, 0, 0), amount or 0.15)
+end
+
+function Theme:SetAccent(color)
+    if typeof(color) ~= "Color3" then
+        return false
+    end
+    self:SetColor("Button", color)
+    self:SetColor("Header", color)
+    self:SetColor("TabActive", color)
+    self:SetColor("TitleBgActive", color)
+    self:SetColor("SliderGrab", color)
+    self:SetColor("ButtonHovered", self:Lighten(color, 0.12))
+    self:SetColor("ButtonActive", self:Lighten(color, 0.22))
+    self:SetColor("HeaderHovered", self:Lighten(color, 0.12))
+    self:SetColor("HeaderActive", self:Lighten(color, 0.22))
+    self:Notify("Accent", "Accent", color)
+    return true
+end
+
+function Theme:SaveCurrentAsPalette(name)
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    self.Palettes[name] = self:CapturePalette()
+    self:Notify("PaletteSaved", name, self.Palettes[name])
+    return true
+end
+
 function Theme:ApplyPalette(name)
     local palette = self.Palettes[name]
     if not palette then
