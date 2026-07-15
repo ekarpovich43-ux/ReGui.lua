@@ -221,6 +221,59 @@ function ReGui:Notify(options)
     return card
 end
 
+function ReGui:Modal(options)
+    options = options or {}
+    ensureGui()
+    local overlay = new("Frame", {
+        Name = "ModalOverlay",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+        Parent = self.ScreenGui,
+        ZIndex = 900,
+    })
+    local box = new("Frame", {
+        Size = options.Size or UDim2.fromOffset(360, 160),
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = C("PopupBg"),
+        BorderSizePixel = 0,
+        Parent = overlay,
+        ZIndex = 901,
+    }, { stroke(C("BorderLight"), 1), padding(10, 10, 10, 10) })
+    addList(box, 8)
+    local title = label(box, options.Title or "Modal", S("TextSize", 14), Enum.TextXAlignment.Left)
+    title.Size = UDim2.new(1, 0, 0, 24)
+    title.ZIndex = 902
+    local text = label(box, options.Text or "", S("SmallTextSize", 13), Enum.TextXAlignment.Left)
+    text.Size = UDim2.new(1, 0, 0, 50)
+    text.TextWrapped = true
+    text.ZIndex = 902
+    local buttons = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Parent = box, ZIndex = 902 }, {
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) })
+    })
+    local api = {}
+    function api:Close()
+        overlay:Destroy()
+    end
+    local okButton = makeButton(buttons, options.OkText or "OK")
+    okButton.Size = UDim2.new(0.5, -3, 1, 0)
+    okButton.ZIndex = 903
+    okButton.MouseButton1Click:Connect(function()
+        safe(options.OnOk)
+        api:Close()
+    end)
+    local cancelButton = makeButton(buttons, options.CancelText or "Cancel")
+    cancelButton.Size = UDim2.new(0.5, -3, 1, 0)
+    cancelButton.ZIndex = 903
+    cancelButton.MouseButton1Click:Connect(function()
+        safe(options.OnCancel)
+        api:Close()
+    end)
+    return api
+end
+
 function ReGui:RegisterFlag(flag, getter, setter, meta)
     if flag then
         Config:Register(flag, getter, setter, meta)
@@ -897,6 +950,133 @@ function ReGui:Window(options)
             return { Set = function(newColor) Config:Set(flag, newColor, false) end, Get = function() return color end }
         end
 
+        function tab:Paragraph(text, height)
+            local widget = label(currentPage(), text, S("SmallTextSize", 13), Enum.TextXAlignment.Left)
+            widget.Size = UDim2.new(1, 0, 0, height or 54)
+            widget.TextWrapped = true
+            widget.TextYAlignment = Enum.TextYAlignment.Top
+            return widget
+        end
+
+        function tab:ProgressBar(text, flag, default, callback)
+            local value = math.clamp(tonumber(default) or 0, 0, 1)
+            local holder = new("Frame", {
+                Size = UDim2.new(1, 0, 0, S("WidgetHeight", 24)),
+                BackgroundColor3 = C("FrameBg"),
+                BorderSizePixel = 0,
+                Parent = currentPage(),
+            }, { stroke(C("Border"), 1) })
+            local fill = new("Frame", {
+                Size = UDim2.new(value, 0, 1, 0),
+                BackgroundColor3 = C("SliderGrab"),
+                BorderSizePixel = 0,
+                Parent = holder,
+            })
+            local textWidget = label(holder, text .. " " .. tostring(math.floor(value * 100)) .. "%", S("TextSize", 14), Enum.TextXAlignment.Center)
+            textWidget.Size = UDim2.fromScale(1, 1)
+            textWidget.ZIndex = 3
+            local function set(newValue, silent)
+                value = math.clamp(tonumber(newValue) or 0, 0, 1)
+                fill.Size = UDim2.new(value, 0, 1, 0)
+                textWidget.Text = text .. " " .. tostring(math.floor(value * 100)) .. "%"
+                if not silent then safe(callback, value) end
+            end
+            ReGui:RegisterFlag(flag, function() return value end, set, { default = default or 0, type = "number" })
+            return { Set = set, Get = function() return value end }
+        end
+
+        function tab:SearchBox(text, items, callback)
+            items = items or {}
+            local holder = new("Frame", {
+                Size = UDim2.new(1, 0, 0, 160),
+                BackgroundColor3 = C("ChildBg"),
+                BorderSizePixel = 0,
+                Parent = currentPage(),
+            }, { stroke(C("Border"), 1), padding(6, 6, 6, 6) })
+            addList(holder, 5)
+            local input = new("TextBox", {
+                Size = UDim2.new(1, 0, 0, S("WidgetHeight", 24)),
+                BackgroundColor3 = C("FrameBg"),
+                BorderSizePixel = 0,
+                Font = S("Font", Enum.Font.Code),
+                Text = "",
+                PlaceholderText = text or "Search",
+                PlaceholderColor3 = C("TextDisabled"),
+                TextColor3 = C("Text"),
+                TextSize = S("TextSize", 14),
+                Parent = holder,
+            }, { stroke(C("Border"), 1), padding(6, 6, 0, 0) })
+            local results = new("ScrollingFrame", {
+                Size = UDim2.new(1, 0, 1, -29),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ScrollBarThickness = S("ScrollbarSize", 7),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                CanvasSize = UDim2.fromOffset(0, 0),
+                Parent = holder,
+            })
+            addList(results, 3)
+            local buttons = {}
+            local function rebuild(query)
+                for _, button in ipairs(buttons) do
+                    button:Destroy()
+                end
+                table.clear(buttons)
+                query = string.lower(query or "")
+                for _, item in ipairs(items) do
+                    local value = tostring(item)
+                    if query == "" or string.find(string.lower(value), query, 1, true) then
+                        local button = makeButton(results, value)
+                        button.MouseButton1Click:Connect(function()
+                            safe(callback, item)
+                        end)
+                        table.insert(buttons, button)
+                    end
+                end
+            end
+            input:GetPropertyChangedSignal("Text"):Connect(function()
+                rebuild(input.Text)
+            end)
+            rebuild("")
+            return { Input = input, Results = results, Refresh = rebuild }
+        end
+
+        function tab:Child(title, height)
+            local section = {}
+            local holder = new("Frame", {
+                Size = UDim2.new(1, 0, 0, height or 180),
+                BackgroundColor3 = C("ChildBg"),
+                BorderSizePixel = 0,
+                Parent = currentPage(),
+            }, { stroke(C("Border"), 1), padding(7, 7, 7, 7) })
+            local titleWidget = label(holder, title or "Child", S("TextSize", 14), Enum.TextXAlignment.Left)
+            titleWidget.Size = UDim2.new(1, 0, 0, 22)
+            local inner = new("ScrollingFrame", {
+                Size = UDim2.new(1, 0, 1, -26),
+                Position = UDim2.fromOffset(0, 26),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ScrollBarThickness = S("ScrollbarSize", 7),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                CanvasSize = UDim2.fromOffset(0, 0),
+                Parent = holder,
+            })
+            addList(inner, S("ItemSpacing", Vector2.new(5, 5)).Y)
+            local originalPage = page
+            local methods = { "Label", "Paragraph", "Separator", "Button", "Toggle", "Input", "Slider", "Dropdown", "Keybind", "ColorPicker", "ProgressBar", "SearchBox", "Table", "TreeNode", "Child" }
+            for _, method in ipairs(methods) do
+                section[method] = function(_, ...)
+                    page = inner
+                    local result = tab[method](tab, ...)
+                    page = originalPage
+                    return result
+                end
+            end
+            section.Frame = holder
+            section.Page = inner
+            return section
+        end
+
         function tab:Table(options)
             options = options or {}
             local columns = options.Columns or { "One", "Two", "Three" }
@@ -1041,6 +1221,7 @@ function ReGui:Window(options)
             end
 
             section.Label = proxy("Label")
+            section.Paragraph = proxy("Paragraph")
             section.Separator = proxy("Separator")
             section.Button = proxy("Button")
             section.Toggle = proxy("Toggle")
@@ -1049,6 +1230,9 @@ function ReGui:Window(options)
             section.Dropdown = proxy("Dropdown")
             section.Keybind = proxy("Keybind")
             section.ColorPicker = proxy("ColorPicker")
+            section.ProgressBar = proxy("ProgressBar")
+            section.SearchBox = proxy("SearchBox")
+            section.Child = proxy("Child")
             section.Table = proxy("Table")
             section.TreeNode = proxy("TreeNode")
             section.CollapsingHeader = section.TreeNode
