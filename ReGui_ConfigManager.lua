@@ -35,6 +35,10 @@ Config.AutoLoadEnabled = true
 Config.AutoLoadProfile = "default"
 Config.AutoLoadSilent = true
 Config.AutoLoadAttempted = false
+Config.Validators = {}
+Config.Migrations = {}
+Config.History = {}
+Config.MaxHistory = 25
 Config.Hooks = {
     BeforeSave = {},
     AfterSave = {},
@@ -109,6 +113,99 @@ function Config:Unregister(flag)
     self.Registry[flag] = nil
 end
 
+function Config:RegisterValidator(flag, validator)
+    if type(flag) ~= "string" or typeof(validator) ~= "function" then
+        return false
+    end
+    self.Validators[flag] = validator
+    return true
+end
+
+function Config:RegisterMigration(version, callback)
+    if type(version) ~= "number" or typeof(callback) ~= "function" then
+        return false
+    end
+    self.Migrations[version] = callback
+    return true
+end
+
+function Config:Validate(flag, value)
+    local validator = self.Validators[flag]
+    if validator then
+        local ok, result, message = pcall(validator, value)
+        if not ok then
+            return false, tostring(result)
+        end
+        if result == false then
+            return false, message or "Validation failed"
+        end
+        return true
+    end
+    local item = self.Registry[flag]
+    local meta = item and item.Meta
+    if meta and meta.type then
+        if meta.type == "number" then return type(value) == "number", "Expected number" end
+        if meta.type == "boolean" then return type(value) == "boolean", "Expected boolean" end
+        if meta.type == "string" then return type(value) == "string", "Expected string" end
+        if meta.type == "table" then return type(value) == "table", "Expected table" end
+        if meta.type == "color" then return type(value) == "table" or typeof(value) == "Color3", "Expected color" end
+    end
+    return true
+end
+
+function Config:PushHistory(data)
+    table.insert(self.History, 1, deepCopy(data))
+    while #self.History > self.MaxHistory do
+        table.remove(self.History)
+    end
+end
+
+function Config:Undo(silent)
+    local snapshot = table.remove(self.History, 1)
+    if not snapshot then
+        return false, "History is empty"
+    end
+    return self:Apply(snapshot, silent)
+end
+
+function Config:Bind(flag, default)
+    local value = default
+    self:Register(flag, function()
+        return value
+    end, function(newValue)
+        value = newValue
+    end, { default = default, type = type(default) })
+    return function(newValue)
+        if newValue ~= nil then
+            value = newValue
+        end
+        return value
+    end
+end
+
+function Config:ListProfiles()
+    local profiles = {}
+    local seen = {}
+    for profile in pairs(self.Memory) do
+        seen[profile] = true
+        table.insert(profiles, profile)
+    end
+    if typeof(listfiles) == "function" then
+        local ok, files = pcall(listfiles, self.Folder)
+        if ok then
+            for _, file in ipairs(files) do
+                local name = tostring(file):match("([^/\\]+)%.json$")
+                if name and not seen[name] then
+                    seen[name] = true
+                    table.insert(profiles, name)
+                end
+            end
+        end
+    end
+    table.sort(profiles)
+    return profiles
+end
+
 function Config:Get(flag)
     local item = self.Registry[flag]
     if not item or typeof(item.Get) ~= "function" then
@@ -124,9 +221,17 @@ end
 function Config:Set(flag, value, silent)
     local item = self.Registry[flag]
     if not item or typeof(item.Set) ~= "function" then
-        return false
+        return false, "Flag not registered"
     end
-    return pcall(item.Set, value, silent == true)
+    local valid, message = self:Validate(flag, value)
+    if not valid then
+        return false, message
+    end
+    local ok, err = pcall(item.Set, value, silent == true)
+    if not ok then
+        return false, tostring(err)
+    end
+    return true
 end
 
 function Config:Collect()
@@ -151,7 +256,16 @@ function Config:Apply(data, silent)
     if type(data) ~= "table" then
         return false, "Config data is not table"
     end
+    for version, migration in pairs(self.Migrations) do
+        if (data.version or 0) < version then
+            local ok, migrated = pcall(migration, data)
+            if ok and type(migrated) == "table" then
+                data = migrated
+            end
+        end
+    end
     self.LastLoadedData = data
+    self:PushHistory(self:Collect())
     if type(data.theme) == "table" then
         Theme:LoadSerialized(data.theme)
     end
@@ -159,9 +273,16 @@ function Config:Apply(data, silent)
     if type(values) ~= "table" then
         return false, "Config values are missing"
     end
+    local errors = {}
     for flag, value in pairs(values) do
         self.PendingValues[flag] = value
-        self:Set(flag, value, silent)
+        local ok, message = self:Set(flag, value, silent)
+        if not ok then
+            errors[flag] = message
+        end
+    end
+    if next(errors) then
+        return false, errors
     end
     return true, "Applied"
 end
